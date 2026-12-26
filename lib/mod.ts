@@ -1,7 +1,10 @@
 function walk(input: any, seen: any[]): string | undefined {
 	if (input === null) return 'L';
 
-	let out: string, i = 0, keys: any = input, tmp: any = typeof input;
+	let out: string,
+		i = 0,
+		keys: any = input,
+		tmp: any = typeof input;
 
 	if (tmp !== 'object') {
 		if (tmp === 'number') return input - input === 0 ? 'n' + input : 'L';
