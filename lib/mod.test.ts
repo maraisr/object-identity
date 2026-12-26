@@ -706,13 +706,24 @@ test('format :: every element is visited exactly once', () => {
 test('robustness :: very deep input does not overflow', () => {
 	let root: Record<string, any> = {};
 	let node = root;
-	for (let i = 0; i < 1000; i++) {
+	for (let i = 0; i < 3000; i++) {
 		node.i = i;
 		node.child = {};
 		node = node.child;
 	}
 	assert(identify(root));
 	assert.deepEqual(identify(root), identify(root));
+});
+
+test('robustness :: deeply nested toJSON results match plain arrays', () => {
+	let array: unknown = 0;
+	let wrapped: unknown = 0;
+	for (let i = 0; i < 3000; i++) {
+		const child = wrapped;
+		array = [array];
+		wrapped = { toJSON: () => [child] };
+	}
+	assert.equal(identify(wrapped), identify(array));
 });
 
 test('robustness :: unsupported builtins throw', () => {

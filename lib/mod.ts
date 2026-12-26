@@ -1,4 +1,4 @@
-function write(input: any, out: string, seen?: any[], owner?: any): string | undefined {
+function scalar(input: any, out: string): string | undefined {
 	if (typeof input === 'string') {
 		out += input;
 		input = input.length;
@@ -8,32 +8,39 @@ function write(input: any, out: string, seen?: any[], owner?: any): string | und
 		if (input - input !== 0) return out + 'l';
 		return out + (input !== (input & 255) ? 'n' + input : (numbers[input] ??= 'n' + input));
 	}
-	if (typeof input === 'object') return input ? walk(input, out, seen, owner) : out + 'l';
+	if (input === null) return out + 'l';
 	if (typeof input === 'boolean') return out + (input ? 't' : 'f');
 	if (typeof input === 'bigint') return out + 'n' + input;
 	return;
 }
 
-function walk(input: any, out: string, seen?: any, owner?: any): string | undefined {
-	let map, tmp;
-	let i = 0;
-	let keys, kept;
+function write(input: any, out: string, seen?: any[]): string | undefined {
+	let owner, tmp;
+	for (;;) {
+		if (input === null || typeof input !== 'object') return scalar(input, out);
+		if (input instanceof RegExp) return scalar('' + input, out) + 'e';
+		if (input instanceof Date) return scalar(+input, out) + 'e';
+		if (seen && (tmp = seen.indexOf(input) + 1)) return scalar(tmp, out) + '~';
 
-	if (input instanceof RegExp) return write('' + input, out) + 'e';
-	if (input instanceof Date) return write(+input, out) + 'e';
-	if ((tmp = seen?.indexOf(input) + 1)) return write(tmp, out) + '~';
-	if (typeof (owner || input.toJSON) === 'function' && !ArrayBuffer.isView(input)) {
-		return write(input.toJSON(), out, seen, input);
+		if (owner || typeof input.toJSON !== 'function' || ArrayBuffer.isView(input)) break;
+		owner = input;
+		input = input.toJSON();
 	}
+
+	let map, keys, kept;
+	let i = 0;
 	if (seen) seen.push(owner || input);
 	else seen = [owner || input];
 
 	if (Array.isArray(input)) {
-		while (i < input.length) out = write(input[i++], out, seen) ?? out + 'l';
-		out = write(i, out) + 'a';
+		while (i < input.length) {
+			tmp = input[i++];
+			out = scalar(tmp, out) ?? write(tmp, out, seen) ?? out + 'l';
+		}
+		out = scalar(i, out) + 'a';
 	} else if (input instanceof Set) {
-		for (tmp of input) out = write(tmp, out, seen) ?? out + 'l';
-		out = write(input.size, out) + 'o';
+		for (tmp of input) out = scalar(tmp, out) ?? write(tmp, out, seen) ?? out + 'l';
+		out = scalar(input.size, out) + 'o';
 	} else {
 		if (input instanceof Map) {
 			keys = [];
@@ -48,7 +55,8 @@ function walk(input: any, out: string, seen?: any, owner?: any): string | undefi
 
 		for (tmp of (keys = sort(keys ?? Object.keys(input)))) {
 			if (kept) kept[i] = tmp;
-			if ((tmp = write(map ? input.get(tmp) : input[tmp], out, seen))) {
+			tmp = map ? input.get(tmp) : input[tmp];
+			if ((tmp = scalar(tmp, out) ?? write(tmp, out, seen))) {
 				out = tmp;
 				i++;
 			} else (kept ??= [...keys]).pop();
