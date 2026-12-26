@@ -218,6 +218,7 @@ test('regexps :: source and flags both matter', () => {
 	assert.notDeepEqual(identify(/a/), identify(/b/));
 	assert.notDeepEqual(identify(/a/), identify(/a/g));
 	assert.notDeepEqual(identify(/a/gi), identify(/a/g));
+	assert.notDeepEqual(identify(/ag/i), identify(/agi/));
 });
 
 // ~> Arrays
@@ -247,6 +248,7 @@ test('arrays :: nested', () => {
 		]),
 	);
 	assert.notDeepEqual(identify([[1], [2, 3]]), identify([[1, 2], [3]]));
+	assert.notDeepEqual(identify([[1]]), identify([[], 1]));
 });
 
 test('arrays :: circular', () => {
@@ -262,6 +264,7 @@ test('arrays :: undefined elements fold into null', () => {
 
 test('arrays :: adjacent elements keep their own slots', () => {
 	assert.notDeepEqual(identify(['a', 'b']), identify(['ab']));
+	assert.notDeepEqual(identify(['a', 'b']), identify(['asb']));
 });
 
 // ~> Objects
@@ -297,6 +300,8 @@ test('objects :: nested, key order does not matter at any depth', () => {
 test('objects :: different values differ', () => {
 	assert.notDeepEqual(identify({ a: 1, b: 2 }), identify({ a: 1, b: 3 }));
 	assert.notDeepEqual(identify({ a: 1 }), identify({ a: 1, b: 2 }));
+	assert.notDeepEqual(identify({ 1: 1, 12: 1 }), identify({ 1: 11, 2: 1 }));
+	assert.notDeepEqual(identify({ filter: { page: 1 } }), identify({ filter: {}, page: 1 }));
 });
 
 test('objects :: circular', () => {
@@ -584,44 +589,44 @@ test('format :: supported builtins serialize consistently', () => {
 	const assertWire = (name: string, input: unknown, expected: string) =>
 		assert.deepEqual(identify(input), expected, name);
 
-	assertWire('array', [1, undefined, 'x'], 'an1Lsx');
+	assertWire('array', [1, undefined, 'x'], 'an1Ls1:x;');
 	assertWire('bigint', 123n, 'n123');
-	assertWire('bigint64 array', new BigInt64Array([-1n, 2n]), 'o0n-11n2');
-	assertWire('biguint64 array', new BigUint64Array([1n, 2n]), 'o0n11n2');
+	assertWire('bigint64 array', new BigInt64Array([-1n, 2n]), 'os1:0n-1s1:1n2;');
+	assertWire('biguint64 array', new BigUint64Array([1n, 2n]), 'os1:0n1s1:1n2;');
 	assertWire('boolean', true, 'T');
-	assertWire('buffer', Buffer.from([1, 2]), 'o0n11n2');
-	assertWire('data view', new DataView(new Uint8Array([1, 2]).buffer), 'o');
+	assertWire('buffer', Buffer.from([1, 2]), 'os1:0n1s1:1n2;');
+	assertWire('data view', new DataView(new Uint8Array([1, 2]).buffer), 'o;');
 	assertWire('date', new Date(0), 'd0');
-	assertWire('float32 array', new Float32Array([1.5, -2.25]), 'o0n1.51n-2.25');
-	assertWire('float64 array', new Float64Array([1.5, -2.25]), 'o0n1.51n-2.25');
-	assertWire('int8 array', new Int8Array([-1, 2]), 'o0n-11n2');
-	assertWire('int16 array', new Int16Array([-1, 2]), 'o0n-11n2');
-	assertWire('int32 array', new Int32Array([-1, 2]), 'o0n-11n2');
+	assertWire('float32 array', new Float32Array([1.5, -2.25]), 'os1:0n1.5s1:1n-2.25;');
+	assertWire('float64 array', new Float64Array([1.5, -2.25]), 'os1:0n1.5s1:1n-2.25;');
+	assertWire('int8 array', new Int8Array([-1, 2]), 'os1:0n-1s1:1n2;');
+	assertWire('int16 array', new Int16Array([-1, 2]), 'os1:0n-1s1:1n2;');
+	assertWire('int32 array', new Int32Array([-1, 2]), 'os1:0n-1s1:1n2;');
 	assertWire(
 		'map',
 		new Map([
 			['b', 2],
 			['a', 1],
 		]),
-		'oan1bn2',
+		'os1:an1s1:bn2;',
 	);
 	assertWire('null', null, 'L');
-	assertWire('object', { b: 2, a: 1 }, 'oan1bn2');
-	assertWire('regexp', /ab/gi, 'rabgi');
-	assertWire('set', new Set([1, 2]), 'en1n2');
-	assertWire('string', 'hello', 'shello');
-	assertWire('uint8 array', new Uint8Array([1, 2]), 'o0n11n2');
-	assertWire('uint8 clamped array', new Uint8ClampedArray([1, 255]), 'o0n11n255');
-	assertWire('uint16 array', new Uint16Array([1, 2]), 'o0n11n2');
-	assertWire('uint32 array', new Uint32Array([1, 2]), 'o0n11n2');
-	assertWire('custom toJSON', { toJSON: () => ({ a: 1, b: [2] }) }, 'oan1ban2');
-	assertWire('url', new URL('https://example.com/a?b=1#c'), 'shttps://example.com/a?b=1#c');
+	assertWire('object', { b: 2, a: 1 }, 'os1:an1s1:bn2;');
+	assertWire('regexp', /ab/gi, 'rs6:/ab/gi');
+	assertWire('set', new Set([1, 2]), 'en1n2;');
+	assertWire('string', 'hello', 's5:hello');
+	assertWire('uint8 array', new Uint8Array([1, 2]), 'os1:0n1s1:1n2;');
+	assertWire('uint8 clamped array', new Uint8ClampedArray([1, 255]), 'os1:0n1s1:1n255;');
+	assertWire('uint16 array', new Uint16Array([1, 2]), 'os1:0n1s1:1n2;');
+	assertWire('uint32 array', new Uint32Array([1, 2]), 'os1:0n1s1:1n2;');
+	assertWire('custom toJSON', { toJSON: () => ({ a: 1, b: [2] }) }, 'os1:an1s1:ban2;;');
+	assertWire('url', new URL('https://example.com/a?b=1#c'), 's27:https://example.com/a?b=1#c');
 });
 
 test('format :: circular array back-reference', () => {
 	const arr: unknown[] = [1, 2, 3];
 	arr.push(arr);
-	assert.deepEqual(identify(arr), 'an1n2n3~1');
+	assert.deepEqual(identify(arr), 'an1n2n3~1;');
 });
 
 test('format :: every element is visited exactly once', () => {
@@ -630,7 +635,7 @@ test('format :: every element is visited exactly once', () => {
 	const hash = identify({
 		a: { b: ['c', new Set(['d', new Map([['e', 'f']]), c, 'g'])] },
 	});
-	assert.deepEqual(hash, 'oaobascesdoesfan1~5sg');
+	assert.deepEqual(hash, 'os1:aos1:bas1:ces1:dos1:es1:f;an1~5;s1:g;;;;');
 });
 
 // ~> Robustness
