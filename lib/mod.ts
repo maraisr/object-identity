@@ -80,7 +80,7 @@ function sort(raw: string[]) {
 	hit = [...raw].sort();
 	hit.i = write(hit, '') + 'o';
 	hit.raw = raw;
-	return n > 300 ? hit : (cache[slot] = hit);
+	return n > 300 || hit.i.length > 4096 ? hit : (cache[slot] = hit);
 }
 
 /**

@@ -624,6 +624,10 @@ test('collisions :: cached keys survive reordering and dropped values', () => {
 	assert.notEqual(a, b);
 	assert.equal(b, identify({ baz: 2, foo: 1 }));
 
+	const long = 'x'.repeat(4096);
+	assert.notEqual(identify({ [long + 'a']: 1 }), identify({ [long + 'b']: 1 }));
+	assert.equal(identify({ [long]: 1, b: undefined }), identify({ [long]: 1 }));
+
 	const ids = new Set<string>();
 	for (let i = 0; i < 4000; i++) {
 		let key = 'k' + i;
