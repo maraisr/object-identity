@@ -115,6 +115,8 @@ test('toJSON :: result is serialized in place', () => {
 	assert.deepEqual(identify({ toJSON: () => 42 }), identify(42));
 	assert.deepEqual(identify({ toJSON: () => 'x' }), identify('x'));
 	assert.deepEqual(identify({ a: 1, b: { toJSON: () => undefined } }), identify({ a: 1 }));
+	assert.deepEqual(identify({ toJSON: () => new Date(0) }), identify(new Date(0)));
+	assert.deepEqual(identify({ toJSON: () => /a/g }), identify(/a/g));
 });
 
 test('toJSON :: URL serializes as its href', () => {
@@ -127,7 +129,7 @@ test('toJSON :: URL serializes as its href', () => {
 });
 
 test('toJSON :: builtins with special forms ignore toJSON', () => {
-	assert.deepEqual(identify(new Date(0)), 'd0');
+	assert.deepEqual(identify(new Date(0)), 'n0e');
 	assert.notDeepEqual(identify(new Date(0)), identify(new Date(0).toJSON()));
 	assert.deepEqual(identify(Buffer.from([1, 2])), identify(new Uint8Array([1, 2])));
 });
@@ -148,6 +150,7 @@ test('toJSON :: result cycling back to the original does not overflow', () => {
 
 	assert.deepEqual(identify(fresh), identify(fresh));
 	assert.deepEqual(identify(fresh), identify(stable));
+	assert.deepEqual(identify([fresh]), identify([stable]));
 });
 
 test('toJSON :: result resolving to an ancestor closes the cycle', () => {
@@ -414,6 +417,21 @@ test('maps :: mixed key types, order independent', () => {
 			]),
 		),
 	);
+	const mixed = new Map().set(1, 7).set('1', 8);
+	assert.deepEqual(identify(mixed), identify(new Map([...mixed].reverse())));
+});
+
+test('maps :: keys that are not strings keep their type and value', () => {
+	const id = (key: unknown) => identify(new Map([[key, 7]]));
+	assert.notDeepEqual(id(1), id('1'));
+	assert.notDeepEqual(id({ user: 1 }), id({ user: 2 }));
+	assert.deepEqual(id({ user: 1 }), id({ user: 1 }));
+	assert.deepEqual(id(Symbol.iterator), id(undefined));
+	assert.deepEqual(id(''), identify({ '': 7 }));
+	assert.notDeepEqual(id(undefined), id(null));
+
+	const users = new Map().set({ user: 1 }, 'a').set({ user: 1 }, 'b');
+	assert.deepEqual(identify(users), identify(new Map([...users].reverse())));
 });
 
 test('maps :: different values differ', () => {
@@ -501,7 +519,7 @@ test('refs :: each distinct node is only back-referenced when reused', () => {
 		a: [[1], [2], [3]],
 		b: new Set([new Set([1]), new Set([2]), new Set([3])]),
 	});
-	assert.doesNotMatch(hash, /~\d+/);
+	assert.doesNotMatch(hash, /~/);
 });
 
 test('refs :: circular reference to root', () => {
@@ -580,6 +598,44 @@ test('refs :: repeated non-circular references in arrays', () => {
 	assert.deepEqual(identify([shared, shared]), identify([{ foo: 1 }, { foo: 1 }]));
 });
 
+// ~> Collisions
+
+test('collisions :: distinct values stay distinct when nested', () => {
+	const leaves = [null, true, 0, 1, 11, '', '1', 'a', 'n1', 's1', new Date(1), /a/g, /ag/];
+	const values: unknown[] = [...leaves, [], {}, new Set()];
+	let i = 0;
+	for (let depth = 0; depth < 2; depth++) {
+		for (let n = values.length; i < n; i++) {
+			let x = values[i];
+			values.push([x], new Set([x]), { a: x }, { 1: x }, new Map().set('a', x).set(1, 1));
+			if (typeof x !== 'string') values.push(new Map([[x, 1]]));
+			for (let y of leaves) {
+				values.push([x, y], { a: x, 1: y }, { 1: x, 11: y });
+				if (x !== y) values.push(new Set([x, y]));
+			}
+		}
+	}
+	assert.equal(new Set(values.map(identify)).size, values.length);
+});
+
+test('collisions :: cached keys survive reordering and dropped values', () => {
+	const a = identify({ foo: 1, bar: 2 });
+	const b = identify({ foo: 1, baz: 2 });
+	assert.notEqual(a, b);
+	assert.equal(b, identify({ baz: 2, foo: 1 }));
+
+	const ids = new Set<string>();
+	for (let i = 0; i < 4000; i++) {
+		let key = 'k' + i;
+		let id = identify({ [key]: 2, a: 1 });
+		ids.add(id);
+		assert.notEqual(identify({ a: 1, [key]: 2, '': 3 }), id);
+		assert.equal(identify({ a: 1, [key]: 2 }), id);
+		assert.equal(identify({ a: 1, b: undefined, [key]: 2, z: undefined }), id);
+	}
+	assert.equal(ids.size, 4000);
+});
+
 // ~> On-the-wire format
 //
 // These lock the exact serialization. A change here is a breaking change to every
@@ -589,44 +645,47 @@ test('format :: supported builtins serialize consistently', () => {
 	const assertWire = (name: string, input: unknown, expected: string) =>
 		assert.deepEqual(identify(input), expected, name);
 
-	assertWire('array', [1, undefined, 'x'], 'an1Ls1:x;');
+	assertWire('array', [1, undefined, 'x'], 'n1lxs1n3a');
 	assertWire('bigint', 123n, 'n123');
-	assertWire('bigint64 array', new BigInt64Array([-1n, 2n]), 'os1:0n-1s1:1n2;');
-	assertWire('biguint64 array', new BigUint64Array([1n, 2n]), 'os1:0n1s1:1n2;');
-	assertWire('boolean', true, 'T');
-	assertWire('buffer', Buffer.from([1, 2]), 'os1:0n1s1:1n2;');
-	assertWire('data view', new DataView(new Uint8Array([1, 2]).buffer), 'o;');
-	assertWire('date', new Date(0), 'd0');
-	assertWire('float32 array', new Float32Array([1.5, -2.25]), 'os1:0n1.5s1:1n-2.25;');
-	assertWire('float64 array', new Float64Array([1.5, -2.25]), 'os1:0n1.5s1:1n-2.25;');
-	assertWire('int8 array', new Int8Array([-1, 2]), 'os1:0n-1s1:1n2;');
-	assertWire('int16 array', new Int16Array([-1, 2]), 'os1:0n-1s1:1n2;');
-	assertWire('int32 array', new Int32Array([-1, 2]), 'os1:0n-1s1:1n2;');
+	assertWire('bigint64 array', new BigInt64Array([-1n, 2n]), 'n-1n20s11s1n2ao');
+	assertWire('biguint64 array', new BigUint64Array([1n, 2n]), 'n1n20s11s1n2ao');
+	assertWire('boolean', true, 't');
+	assertWire('buffer', Buffer.from([1, 2]), 'n1n20s11s1n2ao');
+	assertWire('data view', new DataView(new Uint8Array([1, 2]).buffer), 'n0ao');
+	assertWire('date', new Date(0), 'n0e');
+	assertWire('float32 array', new Float32Array([1.5, -2.25]), 'n1.5n-2.250s11s1n2ao');
+	assertWire('float64 array', new Float64Array([1.5, -2.25]), 'n1.5n-2.250s11s1n2ao');
+	assertWire('int8 array', new Int8Array([-1, 2]), 'n-1n20s11s1n2ao');
+	assertWire('int16 array', new Int16Array([-1, 2]), 'n-1n20s11s1n2ao');
+	assertWire('int32 array', new Int32Array([-1, 2]), 'n-1n20s11s1n2ao');
+	assertWire('invalid date', new Date(NaN), 'le');
 	assertWire(
 		'map',
 		new Map([
 			['b', 2],
 			['a', 1],
 		]),
-		'os1:an1s1:bn2;',
+		'n1n2as1bs1n2ao',
 	);
-	assertWire('null', null, 'L');
-	assertWire('object', { b: 2, a: 1 }, 'os1:an1s1:bn2;');
-	assertWire('regexp', /ab/gi, 'rs6:/ab/gi');
-	assertWire('set', new Set([1, 2]), 'en1n2;');
-	assertWire('string', 'hello', 's5:hello');
-	assertWire('uint8 array', new Uint8Array([1, 2]), 'os1:0n1s1:1n2;');
-	assertWire('uint8 clamped array', new Uint8ClampedArray([1, 255]), 'os1:0n1s1:1n255;');
-	assertWire('uint16 array', new Uint16Array([1, 2]), 'os1:0n1s1:1n2;');
-	assertWire('uint32 array', new Uint32Array([1, 2]), 'os1:0n1s1:1n2;');
-	assertWire('custom toJSON', { toJSON: () => ({ a: 1, b: [2] }) }, 'os1:an1s1:ban2;;');
-	assertWire('url', new URL('https://example.com/a?b=1#c'), 's27:https://example.com/a?b=1#c');
+	assertWire('map with other keys', new Map([[1, 2]]), 'n0aon1n2n');
+	assertWire('null', null, 'l');
+	assertWire('object', { b: 2, a: 1 }, 'n1n2as1bs1n2ao');
+	assertWire('regexp', /ab/gi, '/ab/gis6e');
+	assertWire('set', new Set([1, undefined]), 'n1ln2o');
+	assertWire('string', 'hello', 'hellos5');
+	assertWire('long string', 'x'.repeat(256), 'x'.repeat(256) + 's256');
+	assertWire('uint8 array', new Uint8Array([1, 2]), 'n1n20s11s1n2ao');
+	assertWire('uint8 clamped array', new Uint8ClampedArray([1, 255]), 'n1n2550s11s1n2ao');
+	assertWire('uint16 array', new Uint16Array([1, 2]), 'n1n20s11s1n2ao');
+	assertWire('uint32 array', new Uint32Array([1, 2]), 'n1n20s11s1n2ao');
+	assertWire('custom toJSON', { toJSON: () => ({ a: 1, b: [2] }) }, 'n1n2n1aas1bs1n2ao');
+	assertWire('url', new URL('https://example.com/a?b=1#c'), 'https://example.com/a?b=1#cs27');
 });
 
 test('format :: circular array back-reference', () => {
 	const arr: unknown[] = [1, 2, 3];
 	arr.push(arr);
-	assert.deepEqual(identify(arr), 'an1n2n3~1;');
+	assert.deepEqual(identify(arr), 'n1n2n3n1~n4a');
 });
 
 test('format :: every element is visited exactly once', () => {
@@ -635,7 +694,7 @@ test('format :: every element is visited exactly once', () => {
 	const hash = identify({
 		a: { b: ['c', new Set(['d', new Map([['e', 'f']]), c, 'g'])] },
 	});
-	assert.deepEqual(hash, 'os1:aos1:bas1:ces1:dos1:es1:f;an1~5;s1:g;;;;');
+	assert.deepEqual(hash, 'cs1ds1fs1es1n1aon1n5~n2ags1n4on2abs1n1aoas1n1ao');
 });
 
 // ~> Robustness

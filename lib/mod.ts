@@ -1,65 +1,86 @@
-function walk(input: any, seen: any[]): string | undefined {
-	if (input === null) return 'L';
-
-	let out: string,
-		i = 0,
-		keys: any = input,
-		tmp: any = typeof input;
-
-	if (tmp !== 'object') {
-		if (tmp === 'number') return input - input === 0 ? 'n' + input : 'L';
-		if (tmp === 'string') return 's' + input.length + ':' + input;
-		if (tmp === 'bigint') return 'n' + input;
-		if (tmp === 'boolean') return input ? 'T' : 'F';
-		return;
+function write(input: any, out: string, seen?: any[], owner?: any): string | undefined {
+	if (typeof input === 'string') {
+		out += input;
+		input = input.length;
+		return out + (input !== (input & 255) ? 's' + input : (sizes[input] ??= 's' + input));
 	}
-
-	let is_arr = Array.isArray(input);
-	if (!is_arr) {
-		if (input instanceof Date) return 'd' + +input;
-		if (input instanceof RegExp) return 'r' + walk('' + input, seen);
+	if (typeof input === 'number') {
+		if (input - input !== 0) return out + 'l';
+		return out + (input !== (input & 255) ? 'n' + input : (numbers[input] ??= 'n' + input));
 	}
+	if (typeof input === 'object') return input ? walk(input, out, seen, owner) : out + 'l';
+	if (typeof input === 'boolean') return out + (input ? 't' : 'f');
+	if (typeof input === 'bigint') return out + 'n' + input;
+	return;
+}
 
-	tmp = seen.indexOf(input);
-	if (~tmp) return '~' + (tmp + 1);
+function walk(input: any, out: string, seen?: any, owner?: any): string | undefined {
+	let map, tmp;
+	let i = 0;
+	let keys, kept;
 
-	if (typeof input.toJSON === 'function' && !ArrayBuffer.isView(input)) {
-		input = input.toJSON();
-		if (input === null || typeof input !== 'object') return walk(input, seen);
-		tmp = seen.indexOf(input);
-		if (~tmp) return '~' + (tmp + 1);
-		is_arr = Array.isArray(input);
+	if (input instanceof RegExp) return write('' + input, out) + 'e';
+	if (input instanceof Date) return write(+input, out) + 'e';
+	if ((tmp = seen?.indexOf(input) + 1)) return write(tmp, out) + '~';
+	if (typeof (owner || input.toJSON) === 'function' && !ArrayBuffer.isView(input)) {
+		return write(input.toJSON(), out, seen, input);
 	}
-	seen.push(keys);
+	if (seen) seen.push(owner || input);
+	else seen = [owner || input];
 
-	if (is_arr) {
-		for (
-			out = 'a';
-			i < input.length;
-			out += (tmp = walk(input[i++], seen)) === undefined ? 'L' : tmp
-		);
+	if (Array.isArray(input)) {
+		while (i < input.length) out = write(input[i++], out, seen) ?? out + 'l';
+		out = write(i, out) + 'a';
 	} else if (input instanceof Set) {
-		out = 'e';
-		for (let value of input) out += (tmp = walk(value, seen)) === undefined ? 'L' : tmp;
-	} else if (input instanceof Map) {
-		keys = [...input.keys()];
-		if (keys.length > 1) keys.sort();
-		for (out = 'o'; i < keys.length; i++) {
-			if ((tmp = walk(input.get(keys[i]), seen)) !== undefined)
-				out += walk('' + keys[i], seen) + tmp;
-		}
-	} else if (input[Symbol.toStringTag] === undefined || ArrayBuffer.isView(input)) {
-		keys = Object.keys(input);
-		if (keys.length > 1) keys.sort();
-		for (out = 'o'; i < keys.length; i++) {
-			if ((tmp = walk(input[keys[i]], seen)) !== undefined) out += walk(keys[i], seen) + tmp;
-		}
+		for (tmp of input) out = write(tmp, out, seen) ?? out + 'l';
+		out = write(input.size, out) + 'o';
 	} else {
-		throw new Error('Unsupported value');
+		if (input instanceof Map) {
+			keys = [];
+			map = [];
+			for (tmp of input) {
+				if (typeof tmp[0] === 'string') keys.push(tmp[0]);
+				else if ((tmp = write(tmp[1], write(tmp[0], '', seen) ?? 'u', seen))) map.push(tmp + 'n');
+			}
+		} else if (input[Symbol.toStringTag] && !ArrayBuffer.isView(input)) {
+			throw new Error('Unsupported value');
+		}
+
+		for (tmp of (keys = sort(keys ?? Object.keys(input)))) {
+			if (kept) kept[i] = tmp;
+			if ((tmp = write(map ? input.get(tmp) : input[tmp], out, seen))) {
+				out = tmp;
+				i++;
+			} else (kept ??= [...keys]).pop();
+		}
+		out += (kept ? sort(kept) : keys).i;
+		if (map) for (tmp of map.sort()) out += tmp;
 	}
 
 	seen.pop();
-	return out + ';';
+	return out;
+}
+
+function sort(raw: string[]) {
+	let n = raw.length;
+	let key, hit: any;
+	let i = n,
+		slot = 0;
+	while (i--) {
+		key = raw[i];
+		slot = (slot * 5 + key.length * key.charCodeAt(key.length >> 1)) & 1023;
+	}
+
+	hit = cache[slot];
+	if (hit && hit.length == n) {
+		while (++i < n && raw[i] === hit.raw[i]);
+		if (i == n && hit.i[0]) return hit; // flatten the cached id
+	}
+
+	hit = [...raw].sort();
+	hit.i = write(hit, '') + 'o';
+	hit.raw = raw;
+	return n > 300 ? hit : (cache[slot] = hit);
 }
 
 /**
@@ -72,5 +93,9 @@ function walk(input: any, seen: any[]): string | undefined {
  * ```
  */
 export function identify<T>(input: T): string {
-	return walk(input, []) ?? 'U';
+	return write(input, '') ?? 'u';
 }
+
+let numbers: string[] = [],
+	cache: any[] = Array(1024),
+	sizes: string[] = [];
