@@ -1,4 +1,6 @@
-import { bench } from '../scripts/bench.ts';
+import { bench, skip } from '../scripts/bench.ts';
+
+let sequence = 0;
 
 const scenarios: Record<string, () => unknown> = {
 	simple() {
@@ -19,6 +21,12 @@ const scenarios: Record<string, () => unknown> = {
 				{ k: 'three', v: 3 },
 			],
 		};
+	},
+
+	'varying keys'() {
+		// Rotate more key sets than the sort cache holds, without creating unbounded shapes.
+		const id = 10000 + (sequence++ % 4096);
+		return { ['name_' + id]: 'object-identity', ['id_' + id]: 1234, ['active_' + id]: true };
 	},
 
 	deep() {
@@ -130,8 +138,7 @@ for (const [scenario, value] of Object.entries(scenarios)) {
 			}
 		} catch (error) {
 			if (baseline) throw error;
-			const reason = error instanceof Error ? error.message : String(error);
-			console.error(`[skip] ${scenario} / ${name}: ${reason}`);
+			skip(name, scenario, error);
 			continue;
 		}
 
