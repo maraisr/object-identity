@@ -8,7 +8,7 @@ function walk(input: any, seen: any[]): string | undefined {
 
 	if (tmp !== 'object') {
 		if (tmp === 'number') return input - input === 0 ? 'n' + input : 'L';
-		if (tmp === 'string') return 's' + input;
+		if (tmp === 'string') return 's' + input.length + ':' + input;
 		if (tmp === 'bigint') return 'n' + input;
 		if (tmp === 'boolean') return input ? 'T' : 'F';
 		return;
@@ -17,7 +17,7 @@ function walk(input: any, seen: any[]): string | undefined {
 	let is_arr = Array.isArray(input);
 	if (!is_arr) {
 		if (input instanceof Date) return 'd' + +input;
-		if (input instanceof RegExp) return 'r' + input.source + input.flags;
+		if (input instanceof RegExp) return 'r' + walk('' + input, seen);
 	}
 
 	tmp = seen.indexOf(input);
@@ -45,20 +45,21 @@ function walk(input: any, seen: any[]): string | undefined {
 		keys = [...input.keys()];
 		if (keys.length > 1) keys.sort();
 		for (out = 'o'; i < keys.length; i++) {
-			if ((tmp = walk(input.get(keys[i]), seen)) !== undefined) out += keys[i] + tmp;
+			if ((tmp = walk(input.get(keys[i]), seen)) !== undefined)
+				out += walk('' + keys[i], seen) + tmp;
 		}
 	} else if (input[Symbol.toStringTag] === undefined || ArrayBuffer.isView(input)) {
 		keys = Object.keys(input);
 		if (keys.length > 1) keys.sort();
 		for (out = 'o'; i < keys.length; i++) {
-			if ((tmp = walk(input[keys[i]], seen)) !== undefined) out += keys[i] + tmp;
+			if ((tmp = walk(input[keys[i]], seen)) !== undefined) out += walk(keys[i], seen) + tmp;
 		}
 	} else {
 		throw new Error('Unsupported value');
 	}
 
 	seen.pop();
-	return out;
+	return out + ';';
 }
 
 /**
